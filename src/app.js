@@ -380,10 +380,28 @@ async function cloudPush(state){
   if(!syncEnabled())return; // never write to the production row from local dev/preview
   if(!sessionValid()){setSyncStatus("signedout");return;}
   try{
-    var r=await authedFetch(SUPABASE_URL+"/rest/v1/app_sync",{method:"POST",headers:{"Content-Type":"application/json","Prefer":"resolution=merge-duplicates"},body:JSON.stringify({user_id:"rodney",state:state,updated_at:new Date().toISOString()})});
+    var ts=new Date().toISOString();
+    var r=await authedFetch(SUPABASE_URL+"/rest/v1/app_sync",{method:"POST",headers:{"Content-Type":"application/json","Prefer":"resolution=merge-duplicates"},body:JSON.stringify({user_id:"rodney",state:state,updated_at:ts})});
     if(r&&r._noSession)setSyncStatus("signedout");
+    else if(r&&r.ok)return ts; // the cloud row's new updated_at, so the next sync can tell nothing else has written since
   }
   catch(e){console.warn("Cloud push failed",e);}
+  return null;
+}
+// Free-plan egress is 5 GB/month and the synced state is ~900 KB, so downloading it on every sync adds up fast.
+// CLOUD_TS is the app_sync.updated_at this device last pulled or wrote; if the cloud still shows that same value
+// no other device has written since, so there is nothing to merge in and the download is skipped.
+var CLOUD_TS=lsGet("tlg-cloud-ts")||null;
+function setCloudTs(ts){CLOUD_TS=ts;lsSet("tlg-cloud-ts",ts);}
+function sameTs(a,b){return !!a&&!!b&&Date.parse(a)===Date.parse(b);}
+// Just the row's updated_at (~60 bytes). undefined = couldn't tell (offline, signed out, error); null = no row yet.
+async function cloudTs(){
+  try{
+    var r=await authedFetch(SUPABASE_URL+"/rest/v1/app_sync?user_id=eq.rodney&select=updated_at",{});
+    if(!r||!r.ok)return undefined;
+    var rows=await r.json();
+    return rows&&rows.length?rows[0].updated_at:null;
+  }catch(e){return undefined;}
 }
 // Build the canonical live-schema object to persist (drops runtime-only fields like planWeek/UI).
 function serializeState(){
@@ -475,6 +493,7 @@ async function cloudPull(){
 }
 async function loadBest(){
   var local=lsGet("tlg");
+  if(local){var t=await cloudTs();if(t!==undefined&&sameTs(t,CLOUD_TS))return local;} // cloud unchanged since this device last synced: skip the download
   var cloud=await cloudPull();
   if(!cloud)return local;
   if(!local)return cloud.state;
@@ -506,13 +525,15 @@ function flushCloudSync(){
 async function doCloudSync(){
   if(!syncEnabled()||!sessionValid())return;
   try{
-    var cloud=await cloudPull();
+    var tsNow=await cloudTs();
+    var cloud=(tsNow!==undefined&&sameTs(tsNow,CLOUD_TS))?null:await cloudPull(); // null here also covers "no new changes in the cloud"
     var merged=cloud?mergeState(serializeState(),cloud.state):serializeState();
     var before=JSON.stringify([APP.days,APP.checkIns,APP.weeks,APP.groceryState,APP.activePlan,APP.planStartDate,APP.pushSubs]);
     adoptState(merged);
     var after=JSON.stringify([APP.days,APP.checkIns,APP.weeks,APP.groceryState,APP.activePlan,APP.planStartDate,APP.pushSubs]);
     lsSet("tlg",merged);
-    await cloudPush(merged);
+    var pushedTs=await cloudPush(merged);
+    if(pushedTs)setCloudTs(pushedTs);
     setSyncStatus("synced");
     if(before!==after)render(); // reflect merged-in changes without clobbering active input on no-ops
   }catch(e){setSyncStatus("offline");}
