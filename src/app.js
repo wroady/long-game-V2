@@ -1848,7 +1848,7 @@ function makeLoginScreen(){
   var card=h("div",{class:"card"});
   card.appendChild(h("div",{style:{fontSize:"13px",color:"var(--muted)",marginBottom:"14px",lineHeight:"1.5"}},"Sign in to sync your data across your devices. Your data stays on this device even when you're signed out."));
   card.appendChild(h("label",{style:{fontSize:"11px",color:"var(--muted)",display:"block",marginBottom:"4px"}},"Email"));
-  var emailIn=makeInput("email",UI.loginEmail||sessionEmail()||"rodney.l.weathers@gmail.com",function(v){UI.loginEmail=v;},{width:"100%",marginBottom:"12px"});
+  var emailIn=makeInput("email",UI.loginEmail||sessionEmail()||"",function(v){UI.loginEmail=v;},{width:"100%",marginBottom:"12px"});
   emailIn.setAttribute("autocomplete","username");
   card.appendChild(emailIn);
   card.appendChild(h("label",{style:{fontSize:"11px",color:"var(--muted)",display:"block",marginBottom:"4px"}},"Password"));
